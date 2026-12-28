@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Everbiu BG 約戰交流區 — 預約開局看板</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --text: #18202c;
+      --muted: #5f6c7b;
+      --border: #e2e8f0;
+      --primary: #0f766e;
+      --primary-hover: #0d5f59;
+      --success: #15803d;
+      --warning: #b45309;
+      --danger: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 960px; margin: 0 auto; padding: 16px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 1.25rem; }
+    .subtitle { margin: 2px 0 0; font-size: 0.85rem; color: var(--muted); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, select, button {
+      font: inherit; font-size: 0.9rem; border-radius: 10px;
+    }
+    input, select {
+      border: 1px solid var(--border); padding: 8px 10px; background: #fff; color: var(--text);
+    }
+    button {
+      border: 1px solid var(--border); padding: 8px 12px; background: #fff; color: var(--text); cursor: pointer;
+    }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.primary:hover { background: var(--primary-hover); }
+    button.danger { color: var(--danger); border-color: #fecaca; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+    }
+    .card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .badge { font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .badge.full { background: #dcfce7; color: var(--success); }
+    .badge.open { background: #fef3c7; color: var(--warning); }
+    .slots { display: flex; flex-direction: column; gap: 6px; }
+    .slot {
+      padding: 6px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid var(--border);
+      display: flex; justify-content: space-between; font-size: 0.88rem;
+    }
+    .slot.empty { border-style: dashed; color: var(--muted); background: transparent; }
+    .actions { display: flex; gap: 6px; }
+    .actions button { flex: 1; }
+    .venue-box {
+      margin-top: 20px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px; font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 id="groupTitle">🎲 Everbiu BG 約戰交流區</h1>
+        <p class="subtitle">與 WhatsApp 群組 Bot 共用資料庫即時同步</p>
+      </div>
+      <div class="toolbar">
+        <input id="playerName" type="text" placeholder="輸入你的群組暱稱" />
+        <button id="createBtn" class="primary">＋ 開新局</button>
+        <button id="copyBtn">📋 複製 WhatsApp 名單</button>
+      </div>
+    </header>
+
+    <main id="sessionsGrid" class="grid"></main>
+
+    <section id="venueBox" class="venue-box"></section>
+  </div>
+
+  <script>
+    const nameInput = document.getElementById('playerName');
+    nameInput.value = localStorage.getItem('everbiu_name') || '';
+    nameInput.addEventListener('input', () => localStorage.setItem('everbiu_name', nameInput.value.trim()));
+
+    let latestWhatsappText = '';
+
+    async function api(url, method = 'GET', body = null) {
+      const res = await fetch(url, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || '操作失敗');
+      return data;
+    }
+
+    function ensureName() {
+      const n = nameInput.value.trim();
+      if (!n) {
+        alert('請先在上方輸入你的群組暱稱！');
+        nameInput.focus();
+        return null;
+      }
+      return n;
+    }
+
+    async function load() {
+      const data = await api('/api/state');
+      latestWhatsappText = data.whatsappText;
+      const { groupName, sessions, venueInfo } = data.state;
+      document.getElementById('groupTitle').textContent = `🎲 ${groupName}`;
+
+      const me = nameInput.value.trim().toLowerCase();
+      const grid = document.getElementById('sessionsGrid');
+      grid.innerHTML = sessions
+        .map((s) => {
+          const remaining = Math.max(0, s.maxPlayers - s.players.length);
+          const isFull = remaining === 0;
+          const joined = me && s.players.some((p) => p.name.toLowerCase() === me);
+          const slots = Array.from({ length: s.maxPlayers }, (_, i) => {
+            const p = s.players[i];
+            if (!p) return `<div class="slot empty">${i + 1}. 空位</div>`;
+            return `<div class="slot"><span>${i + 1}. ${p.name}</span><span>${p.note || ''}</span></div>`;
+          }).join('');
+
+          return `
+            <article class="card">
+              <div>
+                <div class="card-header">
+                  <div>
+                    <strong>${s.dateKey} (${s.weekday})</strong>
+                    <div class="subtitle">${s.title}</div>
+                  </div>
+                  <span class="badge ${isFull ? 'full' : 'open'}">${isFull ? '已成團' : `缺 ${remaining} 人`}</span>
+                </div>
+                <div class="slots" style="margin-top: 10px;">${slots}</div>
+              </div>
+              <div class="actions">
+                ${
+                  joined
+                    ? `<button class="danger" onclick="leaveDate('${s.dateKey}')">退出</button>`
+                    : `<button class="primary" ${isFull ? 'disabled' : ''} onclick="joinDate('${s.dateKey}')">${isFull ? '已滿人' : '＋ 加入'}</button>`
+                }
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      document.getElementById('venueBox').innerHTML = `
+        <strong>📍 場地與群組資訊</strong>
+        <p>🏠 地點：${venueInfo.location}<br/>💰 收費：${venueInfo.fee}<br/>🕒 時間：${venueInfo.hours}</p>
+      `;
+    }
+
+    window.joinDate = async (rawDate) => {
+      const playerName = ensureName();
+      if (!playerName) return;
+      const note = prompt(`加入 ${rawDate} — 可輸入到達時間或備註（選填，例如 19:00）：`, '') ?? '';
+      try {
+        await api('/api/sessions/join', 'POST', { rawDate, playerName, note });
+        await load();
+      } catch (e) {
+        alert(e.message);
+      }
+    };
+
+    window.leaveDate = async (rawDate) => {
+      const playerName = ensureName();
+      if (!playerName) return;
+      try {
+        await api('/api/sessions/leave', 'POST', { rawDate, playerName });
+        await load();
+      } catch (e) {
+        alert(e.message);
+      }
+    };
+
+    document.getElementById('createBtn').addEventListener('click', async () => {
+      const host = ensureName();
+      if (!host) return;
+      const rawDate = prompt('請輸入新開局日期（日/月，例如 4/1）：', '4/1');
+      if (!rawDate) return;
+      const maxPlayers = Number(prompt('人數上限（預設 4）：', '4')) || 4;
+      const title = prompt('遊戲／主題（選填）：', '') || '';
+      try {
+        await api('/api/sessions', 'POST', { rawDate, maxPlayers, title, host });
+        await load();
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+
+    document.getElementById('copyBtn').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(latestWhatsappText);
+      alert('已複製 WhatsApp 名單文字！');
+    });
+
+    nameInput.addEventListener('change', load);
+    load();
+  </script>
+</body>
+</html>

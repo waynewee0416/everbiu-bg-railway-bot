@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Everbiu BG — Railway WhatsApp Bot 掃碼與管理後台</title>
+  <style>
+    :root {
+      --bg: #f5f3ee;
+      --card: #ffffff;
+      --subtle: #faf9f6;
+      --text: #19222c;
+      --muted: #5c6876;
+      --border: #e4e0d8;
+      --primary: #0f766e;
+      --primary-hover: #0b5d57;
+      --primary-soft: #e6f4f1;
+      --success: #15803d;
+      --success-soft: #dcfce7;
+      --warning: #b45309;
+      --warning-soft: #fef3c7;
+      --danger: #b91c1c;
+      --danger-soft: #fee2e2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 24px 16px 56px; }
+    .header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 1.25rem; }
+    .sub { margin: 3px 0 0; font-size: 0.86rem; color: var(--muted); }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px; margin-bottom: 16px; box-shadow: 0 2px 10px rgba(20, 30, 40, 0.04);
+    }
+    .card h2 { margin: 0 0 8px; font-size: 1.02rem; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px;
+      border-radius: 999px; font-size: 0.8rem; font-weight: 700;
+    }
+    .badge.ok { background: var(--success-soft); color: var(--success); }
+    .badge.warn { background: var(--warning-soft); color: var(--warning); }
+    .badge.err { background: var(--danger-soft); color: var(--danger); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font: inherit; font-size: 0.86rem;
+      font-weight: 600; cursor: pointer; text-decoration: none;
+    }
+    .btn:hover { background: var(--subtle); }
+    .btn.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn.primary:hover { background: var(--primary-hover); }
+    .btn.danger { color: var(--danger); border-color: #f3c3c3; }
+    .btn.danger:hover { background: var(--danger-soft); }
+    input {
+      font: inherit; font-size: 0.9rem; padding: 8px 11px; border-radius: 10px;
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+    }
+    .qr-box {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 20px; border-radius: 14px; background: var(--subtle); border: 1px dashed var(--border);
+      text-align: center; margin-top: 12px;
+    }
+    .qr-svg-wrap {
+      background: #fff; padding: 12px; border-radius: 14px; border: 1px solid var(--border);
+      display: inline-block; margin-bottom: 10px;
+    }
+    .qr-svg-wrap svg { display: block; width: 250px; height: 250px; }
+    .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
+    .info-item { padding: 10px 12px; border-radius: 11px; background: var(--subtle); border: 1px solid var(--border); font-size: 0.85rem; }
+    .info-label { color: var(--muted); font-size: 0.77rem; font-weight: 600; }
+    .group-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .group-row {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; padding: 10px 12px; border-radius: 11px; background: var(--subtle); border: 1px solid var(--border);
+    }
+    .group-row.active { background: var(--primary-soft); border-color: rgba(15, 118, 110, 0.4); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; color: var(--muted); word-break: break-all; }
+    .hidden { display: none !important; }
+    .alert { padding: 12px 14px; border-radius: 12px; font-size: 0.86rem; margin-bottom: 16px; }
+    .alert.warn { background: var(--warning-soft); color: var(--warning); border: 1px solid #f7d99c; }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #19222c; color: #fff; padding: 9px 16px; border-radius: 999px;
+      font-size: 0.84rem; font-weight: 600; z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <div>
+        <h1>🤖 Everbiu BG — Railway WhatsApp Bot 管理後台</h1>
+        <p class="sub">手機掃描清晰 QR Code 連結副號、查看群組 ID（JID）與測試訊息推播</p>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <a href="/" class="btn">📅 前往預約看板</a>
+      </div>
+    </header>
+
+    <!-- 密碼驗證區塊（當設定了 ADMIN_TOKEN 時顯示） -->
+    <section id="authCard" class="card hidden">
+      <h2>🔒 請輸入管理密碼（ADMIN_TOKEN）</h2>
+      <p class="sub" style="margin-bottom:12px;">此後台已啟用密碼保護，請輸入你在 Railway Variables 設定的 <code>ADMIN_TOKEN</code>。</p>
+      <form id="authForm" style="display:flex; gap:8px; flex-wrap:wrap;">
+        <input id="tokenInput" type="password" placeholder="輸入 ADMIN_TOKEN" style="flex:1; min-width:200px;" required />
+        <button type="submit" class="btn primary">登入後台</button>
+      </form>
+    </section>
+
+    <div id="mainContent" class="hidden">
+      <div id="volumeWarning" class="alert warn hidden">
+        ⚠️ <strong>尚未偵測到 Railway Volume 持久化儲存卷！</strong><br />
+        建議在 Railway 服務按右鍵（或點 <code>+ Create</code> → <code>Volume</code>），將掛載路徑（Mount Path）設為 <code>/data</code>，否則每次重新部署後都需要重新掃描 QR Code。
+      </div>
+
+      <!-- 連線狀態與 QR Code -->
+      <section class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <h2 style="margin:0;">📱 WhatsApp 副號連線狀態</h2>
+            <span id="waBadge" class="badge warn">檢查中…</span>
+          </div>
+          <button id="resetAuthBtn" type="button" class="btn danger">🔄 清除舊憑證並重新掃碼</button>
+        </div>
+
+        <div class="info-grid">
+          <div class="info-item">
+            <div class="info-label">資料同步模式</div>
+            <div id="syncModeText" style="font-weight:600; margin-top:2px;">—</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">已連結 WhatsApp 帳號</div>
+            <div id="waAccountText" style="font-weight:600; margin-top:2px;">尚未連結</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">目前鎖定回覆群組（TARGET_GROUP_JID）</div>
+            <div id="targetJidText" class="mono" style="margin-top:2px; font-weight:600; color:var(--text);">尚未指定（回覆第一個發指令的群組）</div>
+          </div>
+        </div>
+
+        <div id="qrSection" class="qr-box hidden">
+          <div id="qrSvgContainer" class="qr-svg-wrap"></div>
+          <div style="font-weight:700; font-size:0.95rem;">請用 WhatsApp 副號開啟「已連結裝置 → 連結裝置」掃描</div>
+          <div class="sub">此頁面每 3 秒自動更新最新 QR Code，掃描成功後會自動切換為已連線狀態</div>
+        </div>
+      </section>
+
+      <!-- 已加入群組清單 -->
+      <section class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+          <div>
+            <h2>👥 已加入的 WhatsApp 群組清單</h2>
+            <p class="sub">連線成功後，在這裡一鍵複製「Everbiu BG 約戰交流區」的群組 ID，填入 Railway 的 <code>TARGET_GROUP_JID</code> 變數即可永久鎖定。</p>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button id="refreshGroupsBtn" type="button" class="btn">↻ 重新讀取群組</button>
+            <button id="sendTestBtn" type="button" class="btn primary">📣 發送上線測試訊息</button>
+          </div>
+        </div>
+
+        <div id="groupsContainer" class="group-list">
+          <div class="sub" style="padding:12px 0;">等待 WhatsApp 連線後載入群組…</div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const TOKEN_KEY = 'everbiu_railway_admin_token';
+    let adminToken = localStorage.getItem(TOKEN_KEY) || '';
+    let currentTargetJid = '';
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function adminApi(path, method = 'GET', body = null) {
+      const headers = {};
+      if (adminToken) headers['Authorization'] = `Bearer ${adminToken}`;
+      if (body) headers['Content-Type'] = 'application/json';
+
+      const res = await fetch(path, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await res.json().catch(() => ({ ok: false, error: '回傳格式錯誤' }));
+      if (res.status === 401) {
+        document.getElementById('authCard').classList.remove('hidden');
+        document.getElementById('mainContent').classList.add('hidden');
+        throw new Error(data.error || '需要管理密碼');
+      }
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || '操作失敗');
+      }
+      return data;
+    }
+
+    function renderStatus(data) {
+      document.getElementById('authCard').classList.add('hidden');
+      document.getElementById('mainContent').classList.remove('hidden');
+
+      document.getElementById('volumeWarning').classList.toggle('hidden', Boolean(data.hasRailwayVolume));
+
+      document.getElementById('syncModeText').textContent =
+        data.mode === 'cloudflare_sync'
+          ? `☁️ 串接 Cloudflare 看板 (${data.cloudflareApiUrl})`
+          : `💾 本地 Volume 儲存 (${data.storageDir})`;
+
+      const wa = data.whatsapp || {};
+      currentTargetJid = wa.targetGroupJid || '';
+
+      const badge = document.getElementById('waBadge');
+      const stateMap = {
+        connected: { text: '✅ 已連線運作中', cls: 'badge ok' },
+        qr_ready: { text: '📱 等待手機掃描 QR Code', cls: 'badge warn' },
+        initializing: { text: '🔄 正在連線至 WhatsApp…', cls: 'badge warn' },
+        disconnected: { text: '⚠️ 連線中斷（自動重連中）', cls: 'badge warn' },
+        logged_out: { text: '❌ 手機端已登出（請按右側重新掃碼）', cls: 'badge err' },
+        disabled: { text: '⏸️ 已停用 WhatsApp 模組', cls: 'badge err' },
+      };
+      const st = stateMap[wa.connectionState] || { text: wa.connectionState || '未知', cls: 'badge warn' };
+      badge.textContent = st.text;
+      badge.className = st.cls;
+
+      document.getElementById('waAccountText').textContent = wa.connectedUser
+        ? `${wa.connectedUser.name} (${wa.connectedUser.id})`
+        : '尚未連結';
+
+      document.getElementById('targetJidText').textContent =
+        wa.targetGroupJid || '尚未指定（將自動鎖定第一個輸入指令的群組）';
+
+      const qrSection = document.getElementById('qrSection');
+      if (wa.hasQr && wa.qrSvg) {
+        qrSection.classList.remove('hidden');
+        document.getElementById('qrSvgContainer').innerHTML = wa.qrSvg;
+      } else {
+        qrSection.classList.add('hidden');
+      }
+
+      const groupsBox = document.getElementById('groupsContainer');
+      const groups = wa.joinedGroups || [];
+      if (!groups.length) {
+        groupsBox.innerHTML = `<div class="sub" style="padding:8px 0;">${
+          wa.connectionState === 'connected'
+            ? '目前此副號尚未加入任何群組，請先把副號拉進 WhatsApp 群組後按「重新讀取群組」。'
+            : '完成上方 QR Code 掃描連線後，這裡會自動列出所有群組與 ID。'
+        }</div>`;
+      } else {
+        groupsBox.innerHTML = groups
+          .map((g) => {
+            const isTarget = g.id === wa.targetGroupJid;
+            return `
+              <div class="group-row ${isTarget ? 'active' : ''}">
+                <div>
+                  <div style="font-weight:700; font-size:0.92rem;">
+                    ${escapeHtml(g.subject)}
+                    <span class="sub">（${g.size} 人）</span>
+                    ${isTarget ? '<span class="badge ok" style="margin-left:6px;">目前鎖定群組</span>' : ''}
+                  </div>
+                  <div class="mono">${escapeHtml(g.id)}</div>
+                </div>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="btn" data-copy-jid="${escapeHtml(g.id)}">📋 複製 ID</button>
+                  ${
+                    isTarget
+                      ? ''
+                      : `<button type="button" class="btn primary" data-set-jid="${escapeHtml(g.id)}">設為目標群組</button>`
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        groupsBox.querySelectorAll('[data-copy-jid]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(btn.dataset.copyJid);
+            showToast(`已複製群組 ID：${btn.dataset.copyJid}`);
+          });
+        });
+
+        groupsBox.querySelectorAll('[data-set-jid]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              await adminApi('/api/admin/target-group', 'POST', { targetGroupJid: btn.dataset.setJid });
+              showToast('已切換目標群組！（記得同步填入 Railway Variables 的 TARGET_GROUP_JID）');
+              pollStatus();
+            } catch (err) {
+              showToast(err.message);
+            }
+          });
+        });
+      }
+    }
+
+    async function pollStatus() {
+      try {
+        const data = await adminApi('/api/admin/status');
+        renderStatus(data);
+      } catch {
+        // 401 已自動切換顯示密碼框
+      }
+    }
+
+    document.getElementById('authForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      adminToken = document.getElementById('tokenInput').value.trim();
+      localStorage.setItem(TOKEN_KEY, adminToken);
+      try {
+        const data = await adminApi('/api/admin/status');
+        renderStatus(data);
+        showToast('登入成功！');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('refreshGroupsBtn').addEventListener('click', async () => {
+      try {
+        await adminApi('/api/admin/refresh-groups', 'POST');
+        await pollStatus();
+        showToast('已重新載入群組清單');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('sendTestBtn').addEventListener('click', async () => {
+      if (!currentTargetJid) {
+        showToast('請先在下方群組清單點選「設為目標群組」再發送測試訊息！');
+        return;
+      }
+      try {
+        await adminApi('/api/admin/test-message', 'POST', { targetGroupJid: currentTargetJid });
+        showToast('✅ 已發送測試訊息到目標群組！');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('resetAuthBtn').addEventListener('click', async () => {
+      if (!confirm('確定要清除目前的 WhatsApp 登入憑證並重新產生 QR Code 嗎？')) return;
+      try {
+        await adminApi('/api/admin/reset-auth', 'POST');
+        showToast('已重置憑證，正在產生新的 QR Code…');
+        setTimeout(pollStatus, 1500);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    pollStatus();
+    setInterval(pollStatus, 3000);
+  </script>
+</body>
+</html>
