@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatAllSessions, formatSessionBlock } from './botEngine.js';
+import { formatAllSessions, formatMatchBlock, formatSessionBlock } from './botEngine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -26,7 +26,6 @@ export function createWebServer({
     }
   };
 
-  // 管理員密碼驗證中介層（若設定了 ADMIN_TOKEN 才會啟用密碼保護）
   const requireAdmin = (req, res, next) => {
     if (!adminToken) return next();
     const authHeader = req.headers.authorization || '';
@@ -42,7 +41,7 @@ export function createWebServer({
     });
   };
 
-  // 1. Railway 健康檢查路徑（必須免驗證並隨時回傳 200 OK）
+  // 1. Railway 健康檢查路徑
   app.get('/health', (_req, res) => {
     const wa = getWaClient();
     const waStatus = wa ? wa.getStatus().connectionState : 'disabled';
@@ -54,14 +53,14 @@ export function createWebServer({
     });
   });
 
-  // 2. Railway 管理與掃碼配對頁面 (/admin 或 /qr)
+  // 2. Railway 管理與掃碼配對頁面
   app.get(['/admin', '/qr'], (_req, res) => {
     res.sendFile(path.join(__dirname, '../public/admin.html'));
   });
 
   app.use(express.static(path.join(__dirname, '../public')));
 
-  // 3. 管理後台 API（讀取 QR Code、連線狀態、已加入群組 ID、重設登入憑證）
+  // 3. 管理後台 API
   app.get('/api/admin/status', requireAdmin, (_req, res) => {
     const wa = getWaClient();
     res.json({
@@ -90,11 +89,19 @@ export function createWebServer({
     return res.json({ ok: true, joinedGroups: groups });
   });
 
-  app.post('/api/admin/target-group', requireAdmin, (req, res) => {
+  app.post('/api/admin/target-group', requireAdmin, async (req, res) => {
     const wa = getWaClient();
     if (!wa) return res.status(400).json({ ok: false, error: 'WhatsApp 模組未啟用。' });
-    const jid = wa.setTargetGroupJid(req.body?.targetGroupJid || '');
+    const jid = await wa.setTargetGroupJid(req.body?.targetGroupJid || '');
     return res.json({ ok: true, targetGroupJid: jid });
+  });
+
+  app.post('/api/admin/sync-members', requireAdmin, async (_req, res) => {
+    const wa = getWaClient();
+    if (!wa) return res.status(400).json({ ok: false, error: 'WhatsApp 模組未啟用。' });
+    const result = await wa.syncTargetGroupMembers();
+    if (!result.ok) return res.status(400).json(result);
+    return res.json(result);
   });
 
   app.post('/api/admin/test-message', requireAdmin, async (req, res) => {
@@ -115,7 +122,7 @@ export function createWebServer({
     return res.json({ ok: true });
   });
 
-  // 4. 接收來自 Cloudflare 預約網頁的同步推播 Webhook（選配）
+  // 4. 接收來自 Cloudflare 預約網頁的同步推播 Webhook
   app.post('/api/webhook/notify', async (req, res) => {
     const expectedSecret = webhookSecret || adminToken;
     if (expectedSecret) {
@@ -136,7 +143,7 @@ export function createWebServer({
     return res.status(sent.ok ? 200 : 503).json(sent);
   });
 
-  // 5. 預約看板 REST API（同時支援本地模式與 Cloudflare 代理模式）
+  // 5. 遊戲資料庫、人員電話資料庫、預約與網頁版記局 REST API
   app.get('/api/state', async (_req, res) => {
     try {
       const state = await store.getState();
@@ -150,17 +157,123 @@ export function createWebServer({
     }
   });
 
+  app.post('/api/games', async (req, res) => {
+    try {
+      const result = await store.addGame(req.body || {});
+      if (!result.ok) return res.status(400).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        game: result.game,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.put('/api/games', async (req, res) => {
+    try {
+      const result = await store.updateGame(req.body || {});
+      if (!result.ok) return res.status(400).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.delete('/api/games', async (req, res) => {
+    try {
+      const result = await store.deleteGame(req.body || {});
+      if (!result.ok) return res.status(409).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/members', async (req, res) => {
+    try {
+      const result = await store.upsertMember(req.body || {});
+      if (!result.ok) return res.status(400).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        member: result.member,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/members/sync', async (req, res) => {
+    try {
+      const { members = [], replaceGroupMembership = false } = req.body || {};
+      const result = await store.syncGroupMembers(members, { replaceGroupMembership });
+      if (!result.ok) return res.status(400).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        syncedCount: result.syncedCount,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.delete('/api/members', async (req, res) => {
+    try {
+      const result = await store.deleteMember(req.body || {});
+      if (!result.ok) return res.status(409).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
   app.post('/api/sessions', async (req, res) => {
     try {
-      const { rawDate, maxPlayers, title, host, hostNote } = req.body || {};
-      const result = await store.createSession({ rawDate, maxPlayers, title, host, hostNote });
+      const { rawDate, maxPlayers, title, host, hostPhone, hostNote } = req.body || {};
+      const result = await store.createSession({
+        rawDate,
+        maxPlayers,
+        title,
+        host,
+        hostPhone,
+        hostNote,
+      });
       if (!result.ok) return res.status(400).json(result);
 
       await notify(
         `🆕 [網頁同步] *${result.session.host}* 開咗新局！\n\n${formatSessionBlock(result.session)}`
       );
       const state = await store.getState();
-      return res.json({ ok: true, session: result.session, state });
+      return res.json({
+        ok: true,
+        session: result.session,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
     } catch (err) {
       return res.status(502).json({ ok: false, error: err.message });
     }
@@ -168,11 +281,16 @@ export function createWebServer({
 
   app.post('/api/sessions/join', async (req, res) => {
     try {
-      const { rawDate, playerName, note } = req.body || {};
+      const { rawDate, playerName, memberPhone, note } = req.body || {};
       if (!playerName || !playerName.trim()) {
-        return res.status(400).json({ ok: false, error: '請輸入群組暱稱。' });
+        return res.status(400).json({ ok: false, error: '請選擇群組成員身分。' });
       }
-      const result = await store.joinSession({ rawDate, playerName, note: note || '' });
+      const result = await store.joinSession({
+        rawDate,
+        playerName,
+        memberPhone: memberPhone || '',
+        note: note || '',
+      });
       if (!result.ok) return res.status(400).json(result);
 
       const fullTag = result.becameFull
@@ -182,7 +300,12 @@ export function createWebServer({
         `✅ [網頁同步] *${playerName.trim()}* 已加入 *${result.session.dateKey} (${result.session.weekday})*！${fullTag}\n\n${formatSessionBlock(result.session)}`
       );
       const state = await store.getState();
-      return res.json({ ok: true, ...result, state });
+      return res.json({
+        ok: true,
+        ...result,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
     } catch (err) {
       return res.status(502).json({ ok: false, error: err.message });
     }
@@ -190,15 +313,24 @@ export function createWebServer({
 
   app.post('/api/sessions/leave', async (req, res) => {
     try {
-      const { rawDate, playerName } = req.body || {};
-      const result = await store.leaveSession({ rawDate, playerName });
+      const { rawDate, playerName, memberPhone } = req.body || {};
+      const result = await store.leaveSession({
+        rawDate,
+        playerName,
+        memberPhone: memberPhone || '',
+      });
       if (!result.ok) return res.status(400).json(result);
 
       await notify(
         `👋 [網頁同步] *${playerName.trim()}* 已退出 *${result.session.dateKey} (${result.session.weekday})*。\n\n${formatSessionBlock(result.session)}`
       );
       const state = await store.getState();
-      return res.json({ ok: true, ...result, state });
+      return res.json({
+        ok: true,
+        ...result,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
     } catch (err) {
       return res.status(502).json({ ok: false, error: err.message });
     }
@@ -206,11 +338,12 @@ export function createWebServer({
 
   app.post('/api/sessions/switch', async (req, res) => {
     try {
-      const { fromDate, toDate, playerName, note } = req.body || {};
+      const { fromDate, toDate, playerName, memberPhone, note } = req.body || {};
       const result = await store.switchSession({
         fromDate,
         toDate,
         playerName,
+        memberPhone: memberPhone || '',
         note: note ?? null,
       });
       if (!result.ok) return res.status(400).json(result);
@@ -222,7 +355,12 @@ export function createWebServer({
         `🔄 [網頁同步] *${playerName.trim()}* 由 *${result.fromSession.dateKey}* 轉場到 *${result.toSession.dateKey}*！${fullTag}\n\n${formatSessionBlock(result.toSession)}`
       );
       const state = await store.getState();
-      return res.json({ ok: true, ...result, state });
+      return res.json({
+        ok: true,
+        ...result,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
     } catch (err) {
       return res.status(502).json({ ok: false, error: err.message });
     }
@@ -238,7 +376,51 @@ export function createWebServer({
         `🗑️ [網頁同步] 已取消 *${result.session.dateKey} (${result.session.weekday})* 的開局。`
       );
       const state = await store.getState();
-      return res.json({ ok: true, ...result, state });
+      return res.json({
+        ok: true,
+        ...result,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/matches', async (req, res) => {
+    try {
+      const { rawDate, gameId, results, recordedBy } = req.body || {};
+      const result = await store.recordMatch({ rawDate, gameId, results, recordedBy });
+      if (!result.ok) return res.status(400).json(result);
+
+      await notify(
+        `🏆 [網頁記局] *${result.match.recordedBy}* 記錄咗新對局戰績！\n\n${formatMatchBlock(result.match)}`
+      );
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        match: result.match,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.delete('/api/matches', async (req, res) => {
+    try {
+      const { id } = req.body || {};
+      const result = await store.deleteMatch({ id });
+      if (!result.ok) return res.status(400).json(result);
+
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        deletedId: Number(id),
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
     } catch (err) {
       return res.status(502).json({ ok: false, error: err.message });
     }
@@ -248,15 +430,20 @@ export function createWebServer({
     try {
       const venueInfo = await store.updateVenueInfo(req.body || {});
       const state = await store.getState();
-      return res.json({ ok: true, venueInfo, state });
+      return res.json({
+        ok: true,
+        venueInfo,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
     } catch (err) {
       return res.status(502).json({ ok: false, error: err.message });
     }
   });
 
   app.post('/api/bot/message', async (req, res) => {
-    const { text, senderName } = req.body || {};
-    const result = await botEngine.handleMessage({ text, senderName });
+    const { text, senderName, senderPhone } = req.body || {};
+    const result = await botEngine.handleMessage({ text, senderName, senderPhone });
     const state = await store.getState();
     return res.json({
       ok: true,

@@ -1,8 +1,7 @@
 import { normalizeDateInput } from './store.js';
 
 /**
- * 串接部署於 Cloudflare Workers + D1 的預約網頁 API，
- * 讓 Railway 上的 WhatsApp 群組 Bot 與 Cloudflare 網頁看板共用同一份雲端資料庫。
+ * 串接部署於 Cloudflare Workers + D1 的預約、遊戲資料庫與群組電話人員資料庫 API
  */
 export class CloudflareApiStore {
   constructor({ apiBaseUrl, fetchImpl = globalThis.fetch, referenceDate = () => new Date() }) {
@@ -14,8 +13,9 @@ export class CloudflareApiStore {
     this.referenceDate = referenceDate;
   }
 
-  async _request(path, method = 'GET', body = null) {
-    const headers = { 'X-Source': 'whatsapp-bot' };
+  async _request(path, method = 'GET', body = null, { asWebClient = false } = {}) {
+    const headers = {};
+    if (!asWebClient) headers['X-Source'] = 'whatsapp-bot';
     if (body) headers['Content-Type'] = 'application/json';
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method,
@@ -44,7 +44,49 @@ export class CloudflareApiStore {
     if (!data.ok) {
       throw new Error(data.error || '無法從 Cloudflare 讀取開局資料');
     }
+    if (!Array.isArray(data.state.games)) data.state.games = [];
+    if (!Array.isArray(data.state.members)) data.state.members = [];
+    if (!Array.isArray(data.state.matches)) data.state.matches = [];
     return data.state;
+  }
+
+  async addGame(payload) {
+    const { data } = await this._request('/api/games', 'POST', payload, { asWebClient: true });
+    if (!data.ok) return { ok: false, error: data.error || '新增遊戲失敗' };
+    return { ok: true, game: data.game };
+  }
+
+  async updateGame(payload) {
+    const { data } = await this._request('/api/games', 'PUT', payload, { asWebClient: true });
+    if (!data.ok) return { ok: false, error: data.error || '更新遊戲失敗' };
+    return { ok: true };
+  }
+
+  async deleteGame({ id }) {
+    const { data } = await this._request('/api/games', 'DELETE', { id }, { asWebClient: true });
+    if (!data.ok) return { ok: false, error: data.error || '刪除遊戲失敗' };
+    return { ok: true };
+  }
+
+  async upsertMember(payload) {
+    const { data } = await this._request('/api/members', 'POST', payload, { asWebClient: true });
+    if (!data.ok) return { ok: false, error: data.error || '儲存成員失敗' };
+    return { ok: true, member: data.member };
+  }
+
+  async syncGroupMembers(members, { replaceGroupMembership = false } = {}) {
+    const { data } = await this._request('/api/members/sync', 'POST', {
+      members,
+      replaceGroupMembership,
+    });
+    if (!data.ok) return { ok: false, error: data.error || '同步群組成員電話失敗' };
+    return { ok: true, syncedCount: data.syncedCount };
+  }
+
+  async deleteMember({ phone }) {
+    const { data } = await this._request('/api/members', 'DELETE', { phone }, { asWebClient: true });
+    if (!data.ok) return { ok: false, error: data.error || '刪除成員失敗' };
+    return { ok: true };
   }
 
   async findSession(rawDate) {
@@ -52,7 +94,7 @@ export class CloudflareApiStore {
     return this._matchSession(state.sessions, rawDate);
   }
 
-  async createSession({ rawDate, maxPlayers = 4, title = '', host, hostNote = '' }) {
+  async createSession({ rawDate, maxPlayers = 4, title = '', host, hostPhone = '', hostNote = '' }) {
     const normalized = normalizeDateInput(rawDate, this.referenceDate());
     if (!normalized) {
       return { ok: false, error: '日期格式不正確，請使用 `日/月` 格式（例如 `4/1` 或 `28/12`）。' };
@@ -62,6 +104,7 @@ export class CloudflareApiStore {
       maxPlayers,
       title,
       host,
+      hostPhone,
       hostNote,
     });
     if (!data.ok) return { ok: false, error: data.error || '建立開局失敗' };
@@ -69,11 +112,10 @@ export class CloudflareApiStore {
     return { ok: true, session };
   }
 
-  async joinSession({ rawDate, playerName, note = '' }) {
+  async joinSession({ rawDate, playerName, memberPhone = '', note = '' }) {
     const cleanName = String(playerName || '').trim();
     const cleanNote = String(note || '').trim();
 
-    // 先檢查是否已在名單內且未附新備註，避免 WhatsApp 重複輸入 +1 清空原有備註
     const beforeState = await this.getState();
     const beforeSession = this._matchSession(beforeState.sessions, rawDate);
     if (!beforeSession) {
@@ -84,7 +126,9 @@ export class CloudflareApiStore {
     }
 
     const existing = beforeSession.players.find(
-      (p) => p.name.toLowerCase() === cleanName.toLowerCase()
+      (p) =>
+        (memberPhone && p.memberPhone === memberPhone) ||
+        p.name.toLowerCase() === cleanName.toLowerCase()
     );
     if (existing && (cleanNote === '' || cleanNote === existing.note)) {
       return {
@@ -96,6 +140,7 @@ export class CloudflareApiStore {
     const { data } = await this._request('/api/sessions/join', 'POST', {
       rawDate: beforeSession.dateKey,
       playerName: cleanName,
+      memberPhone,
       note: cleanNote,
     });
     if (!data.ok) return { ok: false, error: data.error || '報名失敗' };
@@ -109,21 +154,23 @@ export class CloudflareApiStore {
     };
   }
 
-  async leaveSession({ rawDate, playerName }) {
+  async leaveSession({ rawDate, playerName, memberPhone = '' }) {
     const { data } = await this._request('/api/sessions/leave', 'POST', {
       rawDate,
       playerName,
+      memberPhone,
     });
     if (!data.ok) return { ok: false, error: data.error || '退出失敗' };
     const session = this._matchSession(data.state.sessions, rawDate);
     return { ok: true, session };
   }
 
-  async switchSession({ fromDate, toDate, playerName, note = null }) {
+  async switchSession({ fromDate, toDate, playerName, memberPhone = '', note = null }) {
     const { data } = await this._request('/api/sessions/switch', 'POST', {
       fromDate,
       toDate,
       playerName,
+      memberPhone,
       note,
     });
     if (!data.ok) return { ok: false, error: data.error || '轉場失敗' };
@@ -140,12 +187,22 @@ export class CloudflareApiStore {
 
   async deleteSession({ rawDate }) {
     const before = await this.findSession(rawDate);
-    if (!before) {
-      return { ok: false, error: `找不到 ${rawDate} 的開局。` };
-    }
+    if (!before) return { ok: false, error: `找不到 ${rawDate} 的開局。` };
     const { data } = await this._request('/api/sessions', 'DELETE', { rawDate: before.dateKey });
     if (!data.ok) return { ok: false, error: data.error || '刪除開局失敗' };
     return { ok: true, session: before };
+  }
+
+  async recordMatch(payload) {
+    const { data } = await this._request('/api/matches', 'POST', payload, { asWebClient: true });
+    if (!data.ok) return { ok: false, error: data.error || '記錄對局失敗' };
+    return { ok: true, match: data.match };
+  }
+
+  async deleteMatch({ id }) {
+    const { data } = await this._request('/api/matches', 'DELETE', { id: Number(id) }, { asWebClient: true });
+    if (!data.ok) return { ok: false, error: data.error || '刪除對局紀錄失敗' };
+    return { ok: true, deletedId: Number(id) };
   }
 
   async updateVenueInfo(patch) {

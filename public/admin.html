@@ -145,6 +145,10 @@
             <div class="info-label">目前鎖定回覆群組（TARGET_GROUP_JID）</div>
             <div id="targetJidText" class="mono" style="margin-top:2px; font-weight:600; color:var(--text);">尚未指定（回覆第一個發指令的群組）</div>
           </div>
+          <div class="info-item">
+            <div class="info-label">人員資料庫（WhatsApp 群組電話同步）</div>
+            <div id="memberSyncText" style="font-weight:600; margin-top:2px;">尚未同步（連線後自動寫入群組電話）</div>
+          </div>
         </div>
 
         <div id="qrSection" class="qr-box hidden">
@@ -158,11 +162,12 @@
       <section class="card">
         <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
           <div>
-            <h2>👥 已加入的 WhatsApp 群組清單</h2>
-            <p class="sub">連線成功後，在這裡一鍵複製「Everbiu BG 約戰交流區」的群組 ID，填入 Railway 的 <code>TARGET_GROUP_JID</code> 變數即可永久鎖定。</p>
+            <h2>👥 已加入的 WhatsApp 群組清單與人員電話同步</h2>
+            <p class="sub">連線成功後，Bot 會自動把目標群組內的成員電話同步至「人員資料庫」。你亦可在這裡手動一鍵同步群組電話或發送測試訊息。</p>
           </div>
-          <div style="display:flex; gap:8px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button id="refreshGroupsBtn" type="button" class="btn">↻ 重新讀取群組</button>
+            <button id="syncMembersBtn" type="button" class="btn">📱 同步群組電話至人員庫</button>
             <button id="sendTestBtn" type="button" class="btn primary">📣 發送上線測試訊息</button>
           </div>
         </div>
@@ -253,6 +258,10 @@
       document.getElementById('targetJidText').textContent =
         wa.targetGroupJid || '尚未指定（將自動鎖定第一個輸入指令的群組）';
 
+      document.getElementById('memberSyncText').textContent = wa.lastMemberSyncAt
+        ? `✅ 已同步 ${wa.lastMemberSyncCount || 0} 位群組電話（${new Date(wa.lastMemberSyncAt).toLocaleTimeString('zh-HK')}）`
+        : '等待目標群組連線後自動同步…';
+
       const qrSection = document.getElementById('qrSection');
       if (wa.hasQr && wa.qrSvg) {
         qrSection.classList.remove('hidden');
@@ -307,7 +316,7 @@
           btn.addEventListener('click', async () => {
             try {
               await adminApi('/api/admin/target-group', 'POST', { targetGroupJid: btn.dataset.setJid });
-              showToast('已切換目標群組！（記得同步填入 Railway Variables 的 TARGET_GROUP_JID）');
+              showToast('已切換目標群組並觸發群組電話同步！');
               pollStatus();
             } catch (err) {
               showToast(err.message);
@@ -344,6 +353,20 @@
         await adminApi('/api/admin/refresh-groups', 'POST');
         await pollStatus();
         showToast('已重新載入群組清單');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('syncMembersBtn').addEventListener('click', async () => {
+      if (!currentTargetJid) {
+        showToast('請先在下方群組清單點選「設為目標群組」再同步群組電話！');
+        return;
+      }
+      try {
+        const res = await adminApi('/api/admin/sync-members', 'POST', { groupJid: currentTargetJid });
+        await pollStatus();
+        showToast(`📱 已同步 ${res.syncedCount || 0} 位群組成員電話至人員資料庫！`);
       } catch (err) {
         showToast(err.message);
       }

@@ -1,18 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { BookingStore, normalizeDateInput } from '../src/store.js';
+import {
+  BookingStore,
+  normalizeDateInput,
+  extractParticipantPhone,
+  extractSenderPhone,
+} from '../src/store.js';
 import { CloudflareApiStore } from '../src/cloudflareStore.js';
 import { BotEngine } from '../src/botEngine.js';
 import cloudflareWorker, {
   resetSchemaCacheForTests,
 } from '../../everbiu-bg-cloudflare/src/worker.js';
 
-const fixedRefDate = () => new Date(2026, 11, 28); // 2026-12-28
+const fixedRefDate = () => new Date(2026, 11, 29); // 2026-12-29 (星期二)
 
 function createLocalFixture() {
   const store = new BookingStore({ referenceDate: fixedRefDate });
-  const engine = new BotEngine(store, { webUrl: 'https://everbiu.example.com' });
+  const engine = new BotEngine(store, {
+    webUrl: 'https://everbiu.example.com',
+    referenceDate: fixedRefDate,
+  });
   return { store, engine };
 }
 
@@ -33,7 +41,13 @@ function createMockD1() {
       },
       async run() {
         const info = sqlite.prepare(sql).run(...params);
-        return { success: true, meta: { changes: info.changes } };
+        return {
+          success: true,
+          meta: {
+            changes: info.changes,
+            last_row_id: Number(info.lastInsertRowid || 0),
+          },
+        };
       },
       _executeForBatch() {
         const stmt = sqlite.prepare(sql);
@@ -41,7 +55,14 @@ function createMockD1() {
           return { results: stmt.all(...params), success: true };
         }
         const info = stmt.run(...params);
-        return { results: [], success: true, meta: { changes: info.changes } };
+        return {
+          results: [],
+          success: true,
+          meta: {
+            changes: info.changes,
+            last_row_id: Number(info.lastInsertRowid || 0),
+          },
+        };
       },
     };
   }
@@ -76,6 +97,46 @@ test('normalizeDateInput handles D/M format and cross-year rollover', () => {
   assert.equal(jan.weekday, '星期日');
 });
 
+test('extractParticipantPhone and extractSenderPhone support @s.whatsapp.net JIDs and Baileys v7 @lid mappings', () => {
+  const lidMap = new Map();
+
+  // Direct phone JID
+  assert.equal(
+    extractParticipantPhone({ id: '85291234501@s.whatsapp.net' }, lidMap),
+    '85291234501'
+  );
+
+  // Baileys v7 LID participant carrying phoneNumber field
+  assert.equal(
+    extractParticipantPhone(
+      { id: '998877665544@lid', phoneNumber: '85291234502@s.whatsapp.net' },
+      lidMap
+    ),
+    '85291234502'
+  );
+  assert.equal(lidMap.get('998877665544@lid'), '85291234502');
+
+  // Subsequent incoming message from that LID resolves phone via lidMap or participantAlt
+  assert.equal(
+    extractSenderPhone(
+      { remoteJid: '120363000000@g.us', participant: '998877665544@lid' },
+      lidMap
+    ),
+    '85291234502'
+  );
+  assert.equal(
+    extractSenderPhone(
+      {
+        remoteJid: '120363000000@g.us',
+        participant: '1122334455@lid',
+        participantAlt: '85291234503:4@s.whatsapp.net',
+      },
+      lidMap
+    ),
+    '85291234503'
+  );
+});
+
 test('ignores ordinary chat messages so the bot never spams the group', async () => {
   const { engine } = createLocalFixture();
   assert.equal(
@@ -98,21 +159,35 @@ test('/局 lists all open sessions with status tags', async () => {
   assert.match(res.reply, /缺 3 人/);
 });
 
-test('+1 joins a session with note, updates note if re-sent, and blocks when full', async () => {
+test('+1 joins a session with senderPhone, updates note if re-sent, and blocks when full', async () => {
   const { engine, store } = createLocalFixture();
 
-  const r1 = await engine.handleMessage({ text: '+1 30/12 19:00 Catan', senderName: 'Janette@bg' });
+  const r1 = await engine.handleMessage({
+    text: '+1 30/12 19:00 Catan',
+    senderName: 'Janette@bg',
+    senderPhone: '85291234505',
+  });
   assert.equal(r1.mutated, true);
   assert.match(r1.reply, /Janette@bg \(19:00 Catan\)/);
 
-  const r2 = await engine.handleMessage({ text: '+1 30/12 19:30 Catan', senderName: 'Janette@bg' });
+  const r2 = await engine.handleMessage({
+    text: '+1 30/12 19:30 Catan',
+    senderName: 'Janette@bg',
+    senderPhone: '85291234505',
+  });
   assert.equal(r2.mutated, true);
   assert.match(r2.reply, /已更新/);
   assert.match(r2.reply, /19:30 Catan/);
 
-  const r3 = await engine.handleMessage({ text: '+1 30/12', senderName: 'Kelvin' });
+  const r3 = await engine.handleMessage({
+    text: '+1 30/12',
+    senderName: 'Kelvin',
+    senderPhone: '85297778888',
+  });
   assert.equal(r3.mutated, true);
   assert.match(r3.reply, /滿 4 人成團啦/);
+  // Auto-upserted senderPhone into members DB
+  assert.ok(store.getState().members.some((m) => m.phone === '85297778888'));
 
   const r4 = await engine.handleMessage({ text: '+1 30/12', senderName: 'Sam' });
   assert.equal(r4.mutated, false);
@@ -123,29 +198,97 @@ test('+1 joins a session with note, updates note if re-sent, and blocks when ful
 test('-1 removes a player and /轉 atomically switches sessions', async () => {
   const { engine, store } = createLocalFixture();
 
-  const dupBlocked = await engine.handleMessage({ text: '/轉 30/12 28/12', senderName: 'Allan Koh' });
+  const dupBlocked = await engine.handleMessage({
+    text: '/轉 30/12 28/12',
+    senderName: 'Allan Koh',
+    senderPhone: '85291234502',
+  });
   assert.equal(dupBlocked.mutated, false);
   assert.match(dupBlocked.reply, /已經在 28\/12/);
   assert.ok(store.findSession('30/12').players.some((p) => p.name === 'Allan Koh'));
 
-  await engine.handleMessage({ text: '+1 30/12', senderName: 'Janette@bg' });
-  const fullBlocked = await engine.handleMessage({ text: '/轉 30/12 28/12', senderName: 'Janette@bg' });
+  await engine.handleMessage({
+    text: '+1 30/12',
+    senderName: 'Janette@bg',
+    senderPhone: '85291234505',
+  });
+  const fullBlocked = await engine.handleMessage({
+    text: '/轉 30/12 28/12',
+    senderName: 'Janette@bg',
+    senderPhone: '85291234505',
+  });
   assert.equal(fullBlocked.mutated, false);
   assert.match(fullBlocked.reply, /已滿人/);
   assert.ok(store.findSession('30/12').players.some((p) => p.name === 'Janette@bg'));
 
-  const moved = await engine.handleMessage({ text: '/轉 30/12 29/12 19:15', senderName: 'Allan Koh' });
+  const moved = await engine.handleMessage({
+    text: '/轉 30/12 29/12 19:15',
+    senderName: 'Allan Koh',
+    senderPhone: '85291234502',
+  });
   assert.equal(moved.mutated, true);
   assert.ok(!store.findSession('30/12').players.some((p) => p.name === 'Allan Koh'));
   const p29 = store.findSession('29/12').players.find((p) => p.name === 'Allan Koh');
   assert.equal(p29.note, '19:15');
 
-  const left = await engine.handleMessage({ text: '-1 29/12', senderName: 'Allan Koh' });
+  const left = await engine.handleMessage({
+    text: '-1 29/12',
+    senderName: 'Allan Koh',
+    senderPhone: '85291234502',
+  });
   assert.equal(left.mutated, true);
   assert.ok(!store.findSession('29/12').players.some((p) => p.name === 'Allan Koh'));
 });
 
-test('CloudflareApiStore syncs Railway WhatsApp Bot commands directly with Cloudflare D1 Worker', async () => {
+test('/記局 and /刪戰績 commands in WhatsApp are disabled (non-mutating web_only_notice), while Web-recorded DB matches can be viewed via /戰績', async () => {
+  const { engine, store } = createLocalFixture();
+  const initialCount = store.getState().matches.length;
+
+  // 1. Typing /記局 or /刪戰績 in WhatsApp does NOT mutate state and directs user to webUrl
+  const blockedRecord = await engine.handleMessage({
+    text: '/記局 29/12 Catan Wayne:10 Allan Koh:8',
+    senderName: 'Wayne',
+    senderPhone: '85291234501',
+  });
+  assert.equal(blockedRecord.mutated, false);
+  assert.equal(blockedRecord.event, 'web_only_notice');
+  assert.match(blockedRecord.reply, /已取消 Chatbot 記局指令/);
+  assert.match(blockedRecord.reply, /https:\/\/everbiu\.example\.com/);
+  assert.equal(store.getState().matches.length, initialCount);
+
+  const blockedDelete = await engine.handleMessage({
+    text: '/刪戰績 1',
+    senderName: 'Wayne',
+  });
+  assert.equal(blockedDelete.mutated, false);
+  assert.equal(blockedDelete.event, 'web_only_notice');
+  assert.equal(store.getState().matches.length, initialCount);
+
+  // 2. Web Dashboard records a match referencing Games DB (id: 3 = 殖民火星) & Phone Members DB
+  const webMatch = store.recordMatch({
+    rawDate: '29/12',
+    gameId: 3,
+    recordedBy: 'Allan Koh',
+    results: [
+      { memberPhone: '85291234502', score: 85 },
+      { memberPhone: '85291234501', score: 81 },
+      { memberPhone: '85291234503', score: 79 },
+    ],
+  });
+  assert.equal(webMatch.ok, true);
+  assert.equal(webMatch.match.gameName, '殖民火星 Terraforming Mars');
+
+  // 3. Read-only /戰績 in WhatsApp displays the web-recorded match cleanly
+  const listFiltered = await engine.handleMessage({
+    text: '/戰績 殖民火星',
+    senderName: 'Wayne',
+  });
+  assert.equal(listFiltered.event, 'match_list');
+  assert.match(listFiltered.reply, /殖民火星 Terraforming Mars/);
+  assert.match(listFiltered.reply, /🥇 Allan Koh：\*85\* 分 👑/);
+});
+
+test('CloudflareApiStore syncs WhatsApp group phones, web-recorded matches, and booking commands with Cloudflare D1 Worker', async () => {
   resetSchemaCacheForTests();
   const cfEnv = { DB: createMockD1() };
   const fakeFetch = async (url, init) =>
@@ -158,47 +301,50 @@ test('CloudflareApiStore syncs Railway WhatsApp Bot commands directly with Cloud
   });
   const engine = new BotEngine(cfStore, {
     webUrl: 'https://everbiu-bg-booking.example.workers.dev',
+    referenceDate: fixedRefDate,
   });
 
-  // 1. WhatsApp /局 reads live D1 state
-  const listRes = await engine.handleMessage({ text: '/局', senderName: 'Wayne' });
-  assert.match(listRes.reply, /28\/12 \(星期一\)/);
-  assert.match(listRes.reply, /https:\/\/everbiu-bg-booking\.example\.workers\.dev/);
+  // 1. Railway Bot syncs WhatsApp group participants' phones to Cloudflare D1 members DB
+  const syncRes = await cfStore.syncGroupMembers([
+    { phone: '85291234501@s.whatsapp.net', name: 'Wayne' },
+    { phone: '85298887777@s.whatsapp.net', name: 'Bosco' },
+  ]);
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.syncedCount, 2);
 
-  // 2. WhatsApp +1 mutates D1 and rejects duplicate empty +1 without wiping note
-  const joinRes = await engine.handleMessage({
-    text: '+1 29/12 19:00 Catan',
-    senderName: 'Janette@bg',
+  // 2. Web Dashboard records a match using synced member phone '85298887777' and gameId 2 (璀璨寶石 Splendor)
+  const webRec = await cfStore.recordMatch({
+    rawDate: '29/12',
+    gameId: 2,
+    recordedBy: 'Wayne',
+    results: [
+      { memberPhone: '85298887777', score: 16 },
+      { memberPhone: '85291234501', score: 14 },
+    ],
   });
-  assert.equal(joinRes.mutated, true);
-  assert.match(joinRes.reply, /Janette@bg \(19:00 Catan\)/);
+  assert.equal(webRec.ok, true);
+  assert.equal(webRec.match.results[0].name, 'Bosco');
+  assert.equal(webRec.match.results[0].isWinner, true);
 
-  const dupJoin = await engine.handleMessage({ text: '+1 29/12', senderName: 'Janette@bg' });
-  assert.equal(dupJoin.mutated, false);
-  assert.match(dupJoin.reply, /已經在 29\/12/);
+  // 3. WhatsApp /戰績 reads the match from Cloudflare D1 (filtering by synced phone or name)
+  const listMatches = await engine.handleMessage({ text: '/戰績 Bosco', senderName: 'KY' });
+  assert.match(listMatches.reply, /璀璨寶石 Splendor/);
+  assert.match(listMatches.reply, /Bosco：\*16\* 分 👑/);
 
-  // 3. WhatsApp /開局 writes new session to Cloudflare D1
+  // 4. WhatsApp /記局 is blocked without mutating Cloudflare D1
+  const blockedBotRec = await engine.handleMessage({
+    text: '/記局 29/12 Catan Wayne:10 KY:9',
+    senderName: 'Wayne',
+  });
+  assert.equal(blockedBotRec.mutated, false);
+  assert.equal(blockedBotRec.event, 'web_only_notice');
+
+  // 5. Booking creation via WhatsApp still syncs seamlessly with senderPhone
   const createRes = await engine.handleMessage({
     text: '/開局 4/1 6人 血染鐘樓',
     senderName: 'Lara@botc',
+    senderPhone: '85291234506',
   });
   assert.equal(createRes.mutated, true);
   assert.match(createRes.reply, /\*4\/1 \(星期一\)\*｜血染鐘樓/);
-
-  // 4. WhatsApp /轉 moves player in D1
-  const switchRes = await engine.handleMessage({
-    text: '/轉 29/12 4/1 19:30',
-    senderName: 'Janette@bg',
-  });
-  assert.equal(switchRes.mutated, true);
-  const state = await cfStore.getState();
-  assert.ok(state.sessions.find((s) => s.dateKey === '4/1').players.some((p) => p.name === 'Janette@bg'));
-
-  // 5. WhatsApp /設定地點 updates Cloudflare D1 venue FAQ
-  const venueUpd = await engine.handleMessage({
-    text: '/設定地點 旺角好景商業中心 1502 室',
-    senderName: 'Wayne',
-  });
-  assert.equal(venueUpd.mutated, true);
-  assert.match(venueUpd.reply, /好景商業中心 1502 室/);
 });

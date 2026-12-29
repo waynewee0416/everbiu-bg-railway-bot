@@ -74,6 +74,7 @@ const server = app.listen(PORT, HOST, () => {
 if (!DISABLE_WHATSAPP) {
   startWhatsAppBot({
     botEngine,
+    store,
     authDir: WA_AUTH_DIR,
     targetGroupJid: TARGET_GROUP_JID,
   })
