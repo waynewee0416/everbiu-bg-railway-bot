@@ -68,6 +68,22 @@ export class CloudflareApiStore {
     return { ok: true };
   }
 
+  async syncBggGames(payload = {}) {
+    const { data } = await this._request('/api/games/sync-bgg', 'POST', payload, {
+      asWebClient: true,
+    });
+    if (!data.ok) return { ok: false, error: data.error || '同步 BGG 收藏失敗' };
+    return { ok: true, syncMeta: data.syncMeta };
+  }
+
+  async importBggCsv(payload = {}) {
+    const { data } = await this._request('/api/games/import-bgg-csv', 'POST', payload, {
+      asWebClient: true,
+    });
+    if (!data.ok) return { ok: false, error: data.error || '匯入 BGG CSV 失敗' };
+    return { ok: true, syncMeta: data.syncMeta };
+  }
+
   async upsertMember(payload) {
     const { data } = await this._request('/api/members', 'POST', payload, { asWebClient: true });
     if (!data.ok) return { ok: false, error: data.error || '儲存成員失敗' };

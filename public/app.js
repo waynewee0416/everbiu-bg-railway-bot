@@ -41,8 +41,11 @@ function formatMatchWhatsappText(match) {
     `🏆 *${appState?.groupName || 'Everbiu BG'} 對局戰績 #${match.id}*`,
     `📅 日期：${match.dateKey} (${match.weekday})`,
     `🎲 遊戲：*${match.gameName}*${ruleHint}`,
-    '',
   ];
+  if (match.gameNote) {
+    lines.push(`🧩 擴充／備註：${match.gameNote}`);
+  }
+  lines.push('');
   (match.results || []).forEach((r, idx) => {
     const prefix = medals[idx] || `${idx + 1}.`;
     const crown = r.isWinner ? ' 👑' : '';
@@ -320,7 +323,9 @@ function renderMatches() {
 
   const filtered = q
     ? matches.filter((m) => {
-        const inGame = (m.gameName || '').toLowerCase().includes(q);
+        const inGame =
+          (m.gameName || '').toLowerCase().includes(q) ||
+          (m.gameNote || '').toLowerCase().includes(q);
         const inDate = m.dateKey.toLowerCase().includes(q) || m.isoDate.includes(q);
         const inPlayer = (m.results || []).some(
           (r) =>
@@ -344,6 +349,9 @@ function renderMatches() {
   grid.innerHTML = filtered
     .map((m) => {
       const ruleTag = m.scoringRule === 'lowest' ? '（低分勝）' : '';
+      const noteHtml = m.gameNote
+        ? `<div class="match-game-note-badge">🧩 ${escapeHtml(m.gameNote)}</div>`
+        : '';
       const rowsHtml = (m.results || [])
         .map((r, idx) => {
           const isMe = me && r.memberPhone === me.phone;
@@ -378,6 +386,7 @@ function renderMatches() {
                   <span class="status-badge match-id">#${m.id}</span>
                 </div>
                 <p class="match-game-title">🎲 ${escapeHtml(m.gameName)}${ruleTag}</p>
+                ${noteHtml}
                 <p class="match-meta-sub">由 ${escapeHtml(m.recordedBy || '群友')} 於網頁版記錄</p>
               </div>
               <div class="icon-actions">
@@ -429,13 +438,41 @@ function renderGames() {
   const matches = appState.matches || [];
   const q = gameSearchQuery.trim().toLowerCase();
 
+  // 更新 BGG 同步狀態欄
+  const bgg = appState.bggSync || {};
+  const bggUserInput = document.getElementById('bggUsernameInput');
+  const bggStatusEl = document.getElementById('bggSyncStatusText');
+  const bggLinkEl = document.getElementById('bggCollectionLink');
+  const activeBggUser = (bgg.username || 'hkwayne1984').trim();
+  if (bggUserInput && !bggUserInput.dataset.edited) {
+    bggUserInput.value = activeBggUser;
+  }
+  if (bggLinkEl) {
+    bggLinkEl.href = `https://boardgamegeek.com/collection/user/${encodeURIComponent(
+      bggUserInput?.value.trim() || activeBggUser
+    )}`;
+  }
+  if (bggStatusEl) {
+    const tokenHint = bgg.hasTokenConfigured
+      ? '✅ 已設定 BGG Token（每日自動定時同步中）'
+      : '💡 尚未設定 BGG_API_TOKEN（可先點右側「匯入 BGG CSV」免 Token 匯入）';
+    const lastSyncPart = bgg.lastSyncedAt
+      ? `上次同步：${new Date(bgg.lastSyncedAt).toLocaleString('zh-HK')}（${
+          bgg.lastMethod === 'csv' ? 'CSV 匯入' : 'BGG API'
+        }，共 ${bgg.totalFetched || 0} 款已擁有主遊戲）`
+      : `預設帳號：${activeBggUser}・僅抓取「已擁有（Owned）」的主遊戲（自動排除擴充）`;
+    bggStatusEl.textContent = `${lastSyncPart}｜${tokenHint}`;
+  }
+
   const playCountByGame = new Map();
   for (const m of matches) {
     playCountByGame.set(m.gameId, (playCountByGame.get(m.gameId) || 0) + 1);
   }
 
+  const bggCount = games.filter((g) => g.bggId).length;
   document.getElementById('gamesStatsSummary').innerHTML = `
     <span class="stat-pill">遊戲資料庫共 <strong>${games.length}</strong> 款桌遊</span>
+    ${bggCount > 0 ? `<span class="stat-pill open">📚 來自 BGG：${bggCount} 款</span>` : ''}
   `;
 
   const filtered = q
@@ -447,7 +484,7 @@ function renderGames() {
 
   const grid = document.getElementById('gamesGrid');
   if (!filtered.length) {
-    grid.innerHTML = '<div class="empty-state">找不到符合的遊戲，點擊「＋ 新增遊戲」加入遊戲庫！</div>';
+    grid.innerHTML = '<div class="empty-state">找不到符合的遊戲，點擊「＋ 新增遊戲」或同步 BGG 收藏！</div>';
     return;
   }
 
@@ -455,21 +492,32 @@ function renderGames() {
     .map((g) => {
       const plays = playCountByGame.get(g.id) || 0;
       const ruleText = g.scoringRule === 'lowest' ? '最低分勝出' : '最高分勝出';
+      const thumbHtml = g.thumbnail
+        ? `<img class="bgg-thumb" src="${escapeHtml(g.thumbnail)}" alt="${escapeHtml(g.name)}" loading="lazy" />`
+        : '';
+      const yearPart = g.yearPublished ? ` (${g.yearPublished})` : '';
+      const bggBadge = g.bggId
+        ? `<a class="stat-pill" href="https://boardgamegeek.com/boardgame/${g.bggId}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">BGG #${g.bggId}</a>`
+        : '';
       return `
         <article class="session-card">
           <div>
             <div class="session-head">
-              <div>
-                <h2 class="session-date">🎲 ${escapeHtml(g.name)}</h2>
-                <p class="session-title">${g.minPlayers}–${g.maxPlayers} 人｜${ruleText}${g.category ? `｜${escapeHtml(g.category)}` : ''}</p>
+              <div class="game-head-with-thumb">
+                ${thumbHtml}
+                <div style="min-width:0;">
+                  <h2 class="session-date">🎲 ${escapeHtml(g.name)}${escapeHtml(yearPart)}</h2>
+                  <p class="session-title">${g.minPlayers}–${g.maxPlayers} 人｜${ruleText}${g.category ? `｜${escapeHtml(g.category)}` : ''}</p>
+                </div>
               </div>
               <div class="icon-actions">
                 <button type="button" class="icon-btn" title="編輯遊戲設定" data-game-edit="${g.id}">✏️</button>
                 <button type="button" class="icon-delete" title="刪除遊戲" data-game-delete="${g.id}">🗑️</button>
               </div>
             </div>
-            <div style="margin-top:10px;">
+            <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:6px;">
               <span class="stat-pill ${plays > 0 ? 'mine' : ''}">已記錄 <strong>${plays}</strong> 場對局</span>
+              ${bggBadge}
             </div>
           </div>
         </article>
@@ -842,6 +890,8 @@ function openRecordMatchModal(preselectedDateKey = '') {
       .join('');
 
   populateMatchGameOptions();
+  const gameNoteEl = document.getElementById('matchGameNoteInput');
+  if (gameNoteEl) gameNoteEl.value = '';
 
   const container = document.getElementById('matchPlayersContainer');
   container.innerHTML = '';
@@ -921,10 +971,75 @@ document.getElementById('memberSearchInput').addEventListener('input', (e) => {
   renderMembers();
 });
 
+// === BGG 同步與 CSV 匯入事件 ===
+const bggUserInputEl = document.getElementById('bggUsernameInput');
+if (bggUserInputEl) {
+  bggUserInputEl.addEventListener('input', () => {
+    bggUserInputEl.dataset.edited = '1';
+    const linkEl = document.getElementById('bggCollectionLink');
+    const u = bggUserInputEl.value.trim() || 'hkwayne1984';
+    if (linkEl) linkEl.href = `https://boardgamegeek.com/collection/user/${encodeURIComponent(u)}`;
+  });
+}
+
+const syncBggBtnEl = document.getElementById('syncBggBtn');
+if (syncBggBtnEl) {
+  syncBggBtnEl.addEventListener('click', async () => {
+    const username = (bggUserInputEl?.value || 'hkwayne1984').trim();
+    if (!username) {
+      showToast('請輸入 BoardGameGeek 帳號名稱');
+      return;
+    }
+    const prevText = syncBggBtnEl.textContent;
+    syncBggBtnEl.disabled = true;
+    syncBggBtnEl.textContent = '⏳ 正在向 BGG 同步…';
+    try {
+      const data = await apiRequest('/api/games/sync-bgg', 'POST', { username });
+      applyPayload(data);
+      const meta = data.syncMeta || {};
+      showToast(
+        `📚 BGG 同步完成！共讀取 ${meta.totalFetched || 0} 款已擁有主遊戲（新增 ${meta.addedCount || 0}、更新 ${meta.updatedCount || 0}）`
+      );
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      syncBggBtnEl.disabled = false;
+      syncBggBtnEl.textContent = prevText;
+    }
+  });
+}
+
+const importBggCsvBtnEl = document.getElementById('importBggCsvBtn');
+const bggCsvFileInputEl = document.getElementById('bggCsvFileInput');
+if (importBggCsvBtnEl && bggCsvFileInputEl) {
+  importBggCsvBtnEl.addEventListener('click', () => {
+    bggCsvFileInputEl.value = '';
+    bggCsvFileInputEl.click();
+  });
+
+  bggCsvFileInputEl.addEventListener('change', async () => {
+    const file = bggCsvFileInputEl.files?.[0];
+    if (!file) return;
+    try {
+      const csvText = await file.text();
+      const username = (bggUserInputEl?.value || 'hkwayne1984').trim();
+      const data = await apiRequest('/api/games/import-bgg-csv', 'POST', { csvText, username });
+      applyPayload(data);
+      const meta = data.syncMeta || {};
+      showToast(
+        `📄 BGG CSV 匯入完成！共匯入 ${meta.totalFetched || 0} 款已擁有主遊戲（新增 ${meta.addedCount || 0}、更新 ${meta.updatedCount || 0}）`
+      );
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
 document.getElementById('matchForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const rawDate = document.getElementById('matchDateInput').value;
   const gameId = Number(document.getElementById('matchGameSelect').value);
+  const gameNote = (document.getElementById('matchGameNoteInput')?.value || '').trim();
   if (!gameId) {
     showToast('請從遊戲資料庫選擇一款遊戲');
     return;
@@ -964,6 +1079,7 @@ document.getElementById('matchForm').addEventListener('submit', async (e) => {
     const data = await apiRequest('/api/matches', 'POST', {
       rawDate,
       gameId,
+      gameNote,
       results,
       recordedBy,
     });

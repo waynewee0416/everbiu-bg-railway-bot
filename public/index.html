@@ -94,6 +94,43 @@
 
     <!-- TAB 3: Games Database (遊戲資料庫) -->
     <section id="tabGames" class="tab-panel hidden">
+      <div class="bgg-sync-card">
+        <div class="bgg-sync-head">
+          <div>
+            <h3>📚 BoardGameGeek 收藏自動同步（僅已擁有主遊戲）</h3>
+            <p id="bggSyncStatusText" class="muted">
+              預設帳號：<code>hkwayne1984</code>・僅抓取「已擁有（Owned）」的主遊戲（自動排除擴充）
+            </p>
+          </div>
+          <a
+            id="bggCollectionLink"
+            href="https://boardgamegeek.com/collection/user/hkwayne1984"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="link-btn"
+          >
+            🔗 開啟 BGG 收藏頁
+          </a>
+        </div>
+        <div class="bgg-sync-controls">
+          <input
+            id="bggUsernameInput"
+            type="text"
+            class="search-input"
+            value="hkwayne1984"
+            placeholder="BGG 帳號名稱（如 hkwayne1984）"
+            aria-label="BoardGameGeek 帳號名稱"
+          />
+          <button id="syncBggBtn" type="button" class="btn btn-primary">
+            🔄 同步 BGG 已擁有主遊戲
+          </button>
+          <button id="importBggCsvBtn" type="button" class="btn btn-ghost">
+            📄 匯入 BGG CSV（免 Token）
+          </button>
+          <input id="bggCsvFileInput" type="file" accept=".csv,text/csv" class="hidden" />
+        </div>
+      </div>
+
       <div class="controls-row">
         <div id="gamesStatsSummary" class="stats-pills"></div>
         <div class="match-toolbar">
@@ -317,6 +354,16 @@
             </div>
             <select id="matchGameSelect" required></select>
           </div>
+        </div>
+
+        <div class="field">
+          <label for="matchGameNoteInput">🧩 擴充／備註（選填）</label>
+          <input
+            id="matchGameNoteInput"
+            type="text"
+            maxlength="160"
+            placeholder="選填：例如 海員擴充、5-6 人擴充、首局教學或其他說明…"
+          />
         </div>
 
         <div class="field">

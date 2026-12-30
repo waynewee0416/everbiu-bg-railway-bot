@@ -335,6 +335,7 @@ export class BookingStore {
       return {
         ...m,
         gameName: game ? game.name : `遊戲 #${m.gameId}`,
+        gameNote: m.gameNote || '',
         scoringRule,
         results: rankMatchResults(enriched, scoringRule),
       };
@@ -719,7 +720,7 @@ export class BookingStore {
   }
 
   // === Web-Only Match Recording (Strictly linked to games DB & members phone DB) ===
-  recordMatch({ rawDate = '', gameId, results, recordedBy = '群友' }) {
+  recordMatch({ rawDate = '', gameId, gameNote = '', results, recordedBy = '群友' }) {
     const ref = this.referenceDate();
     const fallbackDate = `${ref.getDate()}/${ref.getMonth() + 1}`;
     const normalized = normalizeDateInput(rawDate || fallbackDate, ref);
@@ -769,6 +770,7 @@ export class BookingStore {
       isoDate: normalized.isoDate,
       weekday: normalized.weekday,
       gameId: numericGameId,
+      gameNote: String(gameNote || '').trim().slice(0, 160),
       recordedBy: String(recordedBy || '').trim() || '群友',
       createdAt: new Date().toISOString(),
       results: validatedResults,

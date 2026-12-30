@@ -264,10 +264,11 @@ test('/記局 and /刪戰績 commands in WhatsApp are disabled (non-mutating web
   assert.equal(blockedDelete.event, 'web_only_notice');
   assert.equal(store.getState().matches.length, initialCount);
 
-  // 2. Web Dashboard records a match referencing Games DB (id: 3 = 殖民火星) & Phone Members DB
+  // 2. Web Dashboard records a match referencing Games DB (id: 3 = 殖民火星) with optional expansion note & Phone Members DB
   const webMatch = store.recordMatch({
     rawDate: '29/12',
     gameId: 3,
+    gameNote: '序幕擴充 Prelude + 殖民地擴充',
     recordedBy: 'Allan Koh',
     results: [
       { memberPhone: '85291234502', score: 85 },
@@ -277,14 +278,16 @@ test('/記局 and /刪戰績 commands in WhatsApp are disabled (non-mutating web
   });
   assert.equal(webMatch.ok, true);
   assert.equal(webMatch.match.gameName, '殖民火星 Terraforming Mars');
+  assert.equal(webMatch.match.gameNote, '序幕擴充 Prelude + 殖民地擴充');
 
-  // 3. Read-only /戰績 in WhatsApp displays the web-recorded match cleanly
+  // 3. Read-only /戰績 in WhatsApp displays the web-recorded match & expansion note cleanly (searchable by expansion note too)
   const listFiltered = await engine.handleMessage({
-    text: '/戰績 殖民火星',
+    text: '/戰績 Prelude',
     senderName: 'Wayne',
   });
   assert.equal(listFiltered.event, 'match_list');
   assert.match(listFiltered.reply, /殖民火星 Terraforming Mars/);
+  assert.match(listFiltered.reply, /🧩 擴充／備註：序幕擴充 Prelude \+ 殖民地擴充/);
   assert.match(listFiltered.reply, /🥇 Allan Koh：\*85\* 分 👑/);
 });
 

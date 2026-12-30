@@ -939,3 +939,68 @@ body {
     flex: 1;
   }
 }
+
+/* BoardGameGeek Sync Panel & Match Game Note Badge */
+.bgg-sync-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.bgg-sync-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.bgg-sync-head h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.bgg-sync-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.bgg-sync-controls .search-input {
+  min-width: 180px;
+  flex: 1;
+}
+
+.game-head-with-thumb {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bgg-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  background: #f2f0ea;
+}
+
+.match-game-note-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #eef6f4;
+  color: var(--primary);
+  border: 1px solid rgba(15, 118, 110, 0.22);
+}

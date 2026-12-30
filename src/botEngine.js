@@ -40,6 +40,9 @@ export function formatMatchBlock(match) {
   const lines = [
     `🏆 *#${match.id}｜${match.dateKey} (${match.weekday}) — ${gameTitle}${ruleHint}*`,
   ];
+  if (match.gameNote) {
+    lines.push(`🧩 擴充／備註：${match.gameNote}`);
+  }
   (match.results || []).forEach((r, idx) => {
     const prefix = medals[idx] || `${idx + 1}.`;
     const crown = r.isWinner ? ' 👑' : '';
@@ -55,6 +58,7 @@ export function formatMatchList(state, query = '', webUrl = '') {
     ? matches.filter(
         (m) =>
           (m.gameName || m.game || '').toLowerCase().includes(q) ||
+          (m.gameNote || '').toLowerCase().includes(q) ||
           m.dateKey.toLowerCase().includes(q) ||
           m.isoDate.includes(q) ||
           (m.results || []).some(

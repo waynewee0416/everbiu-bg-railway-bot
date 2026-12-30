@@ -203,6 +203,44 @@ export function createWebServer({
     }
   });
 
+  app.post('/api/games/sync-bgg', async (req, res) => {
+    try {
+      if (typeof store.syncBggGames !== 'function') {
+        return res.status(400).json({ ok: false, error: '目前儲存模式尚未支援 BGG 同步。' });
+      }
+      const result = await store.syncBggGames(req.body || {});
+      if (!result.ok) return res.status(400).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        syncMeta: result.syncMeta,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/games/import-bgg-csv', async (req, res) => {
+    try {
+      if (typeof store.importBggCsv !== 'function') {
+        return res.status(400).json({ ok: false, error: '目前儲存模式尚未支援 BGG CSV 匯入。' });
+      }
+      const result = await store.importBggCsv(req.body || {});
+      if (!result.ok) return res.status(400).json(result);
+      const state = await store.getState();
+      return res.json({
+        ok: true,
+        syncMeta: result.syncMeta,
+        state,
+        whatsappText: formatAllSessions(state, webUrl),
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message });
+    }
+  });
+
   app.post('/api/members', async (req, res) => {
     try {
       const result = await store.upsertMember(req.body || {});
@@ -389,8 +427,8 @@ export function createWebServer({
 
   app.post('/api/matches', async (req, res) => {
     try {
-      const { rawDate, gameId, results, recordedBy } = req.body || {};
-      const result = await store.recordMatch({ rawDate, gameId, results, recordedBy });
+      const { rawDate, gameId, gameNote = '', results, recordedBy } = req.body || {};
+      const result = await store.recordMatch({ rawDate, gameId, gameNote, results, recordedBy });
       if (!result.ok) return res.status(400).json(result);
 
       await notify(
